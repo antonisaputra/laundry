@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
 import Dexie from 'dexie';
+import { DEFAULT_SERVICES_SEED } from '../constants/laundry';
 
 const DB_NAME = 'laundrypro_db';
 const DB_VERSION = 1;
@@ -18,11 +19,21 @@ const CREATE_ORDERS_TABLE_SQL = `
   );
 `;
 
+const CREATE_SERVICES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS services (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    price INTEGER NOT NULL
+  );
+`;
+
 const sqliteConnection = new SQLiteConnection(CapacitorSQLite);
 let sqliteDb = null;
 let dexieDb = null;
 let memoryFallbackOrders = [];
-let memoryAutoId = 1;
+let memoryOrderAutoId = 1;
+let memoryFallbackServices = [];
+let memoryServiceAutoId = 1;
 let activeEngine = null; // 'sqlite' | 'indexeddb' | 'memory'
 let initPromise = null;
 
@@ -47,6 +58,10 @@ function getDexieDb() {
             }
           })
       );
+    dexieDb.version(3).stores({
+      orders: '++id, customer_name, service_type, pickup_date, status',
+      services: '++id, name',
+    });
   }
   return dexieDb;
 }
@@ -58,6 +73,48 @@ async function ensureSQLiteServiceTypeColumn(db) {
     await db.execute(
       "ALTER TABLE orders ADD COLUMN service_type TEXT NOT NULL DEFAULT 'Cuci';"
     );
+  }
+}
+
+/**
+ * Seeder otomatis untuk tabel `services` saat aplikasi pertama kali dijalankan
+ * dan tabel `services` masih kosong.
+ */
+async function seedDefaultServices(engine) {
+  if (engine === 'sqlite') {
+    const countRes = await sqliteDb.query('SELECT COUNT(*) as total FROM services;');
+    const total = countRes.values?.[0]?.total ?? 0;
+    if (total === 0) {
+      for (const item of DEFAULT_SERVICES_SEED) {
+        await sqliteDb.run('INSERT INTO services (name, price) VALUES (?, ?);', [
+          item.name,
+          item.price,
+        ]);
+      }
+    }
+    return;
+  }
+
+  if (engine === 'indexeddb') {
+    const db = getDexieDb();
+    const total = await db.services.count();
+    if (total === 0) {
+      await db.services.bulkAdd(
+        DEFAULT_SERVICES_SEED.map((item) => ({
+          name: item.name,
+          price: Math.round(Number(item.price)),
+        }))
+      );
+    }
+    return;
+  }
+
+  if (memoryFallbackServices.length === 0) {
+    memoryFallbackServices = DEFAULT_SERVICES_SEED.map((item) => ({
+      id: memoryServiceAutoId++,
+      name: item.name,
+      price: Math.round(Number(item.price)),
+    }));
   }
 }
 
@@ -90,7 +147,9 @@ export async function initDatabase() {
 
         await sqliteDb.open();
         await sqliteDb.execute(CREATE_ORDERS_TABLE_SQL);
+        await sqliteDb.execute(CREATE_SERVICES_TABLE_SQL);
         await ensureSQLiteServiceTypeColumn(sqliteDb);
+        await seedDefaultServices('sqlite');
         activeEngine = 'sqlite';
         return activeEngine;
       } catch (err) {
@@ -101,10 +160,12 @@ export async function initDatabase() {
     try {
       const db = getDexieDb();
       await db.open();
+      await seedDefaultServices('indexeddb');
       activeEngine = 'indexeddb';
       return activeEngine;
     } catch (err) {
       console.warn('[db.js] IndexedDB tidak tersedia, menggunakan dummy array in-memory:', err);
+      await seedDefaultServices('memory');
       activeEngine = 'memory';
       return activeEngine;
     }
@@ -117,6 +178,10 @@ export function getStorageEngine() {
   if (activeEngine) return activeEngine;
   return Capacitor.isNativePlatform() ? 'sqlite' : 'indexeddb';
 }
+
+/* ============================================================================
+ * ORDERS CRUD
+ * ========================================================================== */
 
 export async function getOrders() {
   const engine = await initDatabase();
@@ -179,7 +244,7 @@ export async function createOrder({
     return { id, ...normalized };
   }
 
-  const created = { id: memoryAutoId++, ...normalized };
+  const created = { id: memoryOrderAutoId++, ...normalized };
   memoryFallbackOrders.unshift(created);
   return created;
 }
@@ -218,5 +283,96 @@ export async function deleteOrder(id) {
   }
 
   memoryFallbackOrders = memoryFallbackOrders.filter((item) => item.id !== id);
+  return id;
+}
+
+/* ============================================================================
+ * MASTER DATA SERVICES CRUD
+ * ========================================================================== */
+
+export async function getServices() {
+  const engine = await initDatabase();
+
+  if (engine === 'sqlite') {
+    const res = await sqliteDb.query('SELECT * FROM services ORDER BY id ASC;');
+    return res.values || [];
+  }
+
+  if (engine === 'indexeddb') {
+    return getDexieDb().services.orderBy('id').toArray();
+  }
+
+  return [...memoryFallbackServices].sort((a, b) => a.id - b.id);
+}
+
+export async function createService({ name, price }) {
+  const engine = await initDatabase();
+  const normalized = {
+    name: String(name).trim(),
+    price: Math.max(0, Math.round(Number(price) || 0)),
+  };
+
+  if (engine === 'sqlite') {
+    const result = await sqliteDb.run(
+      'INSERT INTO services (name, price) VALUES (?, ?);',
+      [normalized.name, normalized.price]
+    );
+    return {
+      id: result.changes?.lastId,
+      ...normalized,
+    };
+  }
+
+  if (engine === 'indexeddb') {
+    const id = await getDexieDb().services.add(normalized);
+    return { id, ...normalized };
+  }
+
+  const created = { id: memoryServiceAutoId++, ...normalized };
+  memoryFallbackServices.push(created);
+  return created;
+}
+
+export async function updateService(id, { name, price }) {
+  const engine = await initDatabase();
+  const normalized = {
+    name: String(name).trim(),
+    price: Math.max(0, Math.round(Number(price) || 0)),
+  };
+
+  if (engine === 'sqlite') {
+    await sqliteDb.run('UPDATE services SET name = ?, price = ? WHERE id = ?;', [
+      normalized.name,
+      normalized.price,
+      id,
+    ]);
+    return { id, ...normalized };
+  }
+
+  if (engine === 'indexeddb') {
+    await getDexieDb().services.update(id, normalized);
+    return { id, ...normalized };
+  }
+
+  memoryFallbackServices = memoryFallbackServices.map((item) =>
+    item.id === id ? { ...item, ...normalized } : item
+  );
+  return { id, ...normalized };
+}
+
+export async function deleteService(id) {
+  const engine = await initDatabase();
+
+  if (engine === 'sqlite') {
+    await sqliteDb.run('DELETE FROM services WHERE id = ?;', [id]);
+    return id;
+  }
+
+  if (engine === 'indexeddb') {
+    await getDexieDb().services.delete(id);
+    return id;
+  }
+
+  memoryFallbackServices = memoryFallbackServices.filter((item) => item.id !== id);
   return id;
 }

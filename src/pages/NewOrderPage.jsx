@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
-import { motion } from 'framer-motion';
-import { Minus, Plus, Save, User, CalendarClock } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Minus, Plus, Save, User, CalendarClock, Tag, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Input } from '../components/ui/input';
@@ -8,36 +8,70 @@ import { Label } from '../components/ui/label';
 import { Button } from '../components/ui/button';
 import { ServicePackageSelector } from '../components/ServicePackageSelector';
 import { ReceiptSummary } from '../components/ReceiptSummary';
-import { ORDER_STATUS } from '../constants/laundry';
+import { CUSTOM_SERVICE_ID, ORDER_STATUS } from '../constants/laundry';
 import { getDefaultPickupInputValue } from '../utils/formatters';
 import { useLaundryStore } from '../store/useLaundryStore';
+import { useServiceStore } from '../store/useServiceStore';
 
 const QUICK_WEIGHTS = [1, 2, 3, 5];
 
 export function NewOrderPage() {
   const addOrder = useLaundryStore((s) => s.addOrder);
   const setActiveTab = useLaundryStore((s) => s.setActiveTab);
-  const selectedService = useLaundryStore((s) => s.selectedService);
-  const setSelectedService = useLaundryStore((s) => s.setSelectedService);
-  const resetSelectedService = useLaundryStore((s) => s.resetSelectedService);
+
+  const services = useServiceStore((s) => s.services);
+  const servicesLoading = useServiceStore((s) => s.isLoading);
 
   const [customerName, setCustomerName] = useState('');
+  const [selectedServiceId, setSelectedServiceId] = useState(null);
+  const [customServiceName, setCustomServiceName] = useState('');
+  const [customPrice, setCustomPrice] = useState('');
   const [weight, setWeight] = useState(2);
   const [pickupDate, setPickupDate] = useState(() => getDefaultPickupInputValue(24));
   const [submitting, setSubmitting] = useState(false);
 
-  // Harga otomatis mengikuti paket layanan yang dipilih
-  const harga = selectedService?.price ?? 0;
+  // Sinkronisasi pilihan layanan awal / saat daftar layanan berubah
+  useEffect(() => {
+    if (servicesLoading) return;
+    if (selectedServiceId === CUSTOM_SERVICE_ID) return;
+
+    const exists = services.some((s) => s.id === selectedServiceId);
+    if (!exists) {
+      setSelectedServiceId(services[0]?.id ?? CUSTOM_SERVICE_ID);
+    }
+  }, [services, servicesLoading, selectedServiceId]);
+
+  const isCustomMode = selectedServiceId === CUSTOM_SERVICE_ID;
+
+  const selectedService = useMemo(
+    () => services.find((s) => s.id === selectedServiceId) || null,
+    [services, selectedServiceId]
+  );
+
+  const activeServiceName = useMemo(() => {
+    if (isCustomMode) {
+      return customServiceName.trim() || 'Layanan Kustom';
+    }
+    return selectedService?.name || 'Cuci';
+  }, [isCustomMode, customServiceName, selectedService]);
+
+  const activePrice = useMemo(() => {
+    if (isCustomMode) {
+      const parsed = parseFloat(customPrice);
+      return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    }
+    return selectedService?.price ?? 0;
+  }, [isCustomMode, customPrice, selectedService]);
 
   const numericWeight = useMemo(() => {
     const parsed = parseFloat(weight);
     return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
   }, [weight]);
 
-  // Kalkulasi real-time: Total = Berat/Jumlah * Harga Paket Terpilih
+  // Kalkulasi real-time: Berat * Harga Terpilih atau Harga Custom
   const totalPrice = useMemo(
-    () => Math.round(numericWeight * harga),
-    [numericWeight, harga]
+    () => Math.round(numericWeight * activePrice),
+    [numericWeight, activePrice]
   );
 
   const adjustWeight = (delta) => {
@@ -54,10 +88,22 @@ export function NewOrderPage() {
       toast.error('Nama pelanggan wajib diisi');
       return;
     }
-    if (!selectedService) {
+
+    if (isCustomMode) {
+      if (!customServiceName.trim()) {
+        toast.error('Nama layanan kustom wajib diisi');
+        return;
+      }
+      const parsedCustomPrice = parseFloat(customPrice);
+      if (Number.isNaN(parsedCustomPrice) || parsedCustomPrice < 0) {
+        toast.error('Harga custom tidak valid');
+        return;
+      }
+    } else if (!selectedService) {
       toast.error('Pilih paket layanan terlebih dahulu');
       return;
     }
+
     if (numericWeight <= 0) {
       toast.error('Berat/jumlah cucian harus lebih dari 0');
       return;
@@ -71,20 +117,22 @@ export function NewOrderPage() {
     try {
       await addOrder({
         customer_name: customerName.trim(),
-        service_type: selectedService.name,
+        service_type: activeServiceName,
         weight: numericWeight,
-        price_per_kg: harga,
+        price_per_kg: activePrice,
         total_price: totalPrice,
         pickup_date: new Date(pickupDate).toISOString(),
         status: ORDER_STATUS.PENDING,
       });
 
       toast.success(
-        `Pesanan ${customerName.trim()} (${selectedService.name}) berhasil disimpan`
+        `Pesanan ${customerName.trim()} (${activeServiceName}) berhasil disimpan`
       );
       setCustomerName('');
+      setCustomServiceName('');
+      setCustomPrice('');
+      setSelectedServiceId(services[0]?.id ?? CUSTOM_SERVICE_ID);
       setWeight(2);
-      resetSelectedService();
       setPickupDate(getDefaultPickupInputValue(24));
       setActiveTab('dashboard');
     } catch (err) {
@@ -101,7 +149,7 @@ export function NewOrderPage() {
         <CardHeader>
           <CardTitle>Input Pesanan Baru</CardTitle>
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Pilih paket layanan dan berat cucian untuk kalkulasi otomatis.
+            Pilih paket dari master layanan atau buat tarif kustom.
           </p>
         </CardHeader>
 
@@ -122,13 +170,74 @@ export function NewOrderPage() {
             </div>
           </div>
 
-          {/* Paket Layanan (Card Radio Button) */}
+          {/* Paket Layanan Dinamis dari SQLite + Layanan Kustom */}
           <div className="space-y-2.5">
-            <Label>Paket Layanan</Label>
+            <div className="flex items-center justify-between">
+              <Label>Paket Layanan</Label>
+              <button
+                type="button"
+                onClick={() => setActiveTab('services')}
+                className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
+              >
+                Atur Tarif
+              </button>
+            </div>
+
             <ServicePackageSelector
-              selectedPackage={selectedService}
-              onSelect={setSelectedService}
+              services={services}
+              selectedId={selectedServiceId}
+              onSelect={setSelectedServiceId}
+              isLoading={servicesLoading}
             />
+
+            {/* Animasi Input Tambahan saat Layanan Kustom Dipilih */}
+            <AnimatePresence initial={false}>
+              {isCustomMode && (
+                <motion.div
+                  key="custom-service-fields"
+                  initial={{ opacity: 0, height: 0, y: -6 }}
+                  animate={{ opacity: 1, height: 'auto', y: 0 }}
+                  exit={{ opacity: 0, height: 0, y: -6 }}
+                  transition={{ duration: 0.22, ease: 'easeOut' }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2 space-y-3 rounded-2xl border border-sky-200/80 bg-sky-50/60 p-4 dark:border-sky-500/25 dark:bg-sky-500/10">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="custom_service_name">Nama Layanan</Label>
+                      <div className="relative">
+                        <Sparkles className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sky-500" />
+                        <Input
+                          id="custom_service_name"
+                          type="text"
+                          value={customServiceName}
+                          onChange={(e) => setCustomServiceName(e.target.value)}
+                          placeholder="Contoh: Cuci Karpet / Sepatu"
+                          className="pl-10"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="custom_service_price">Harga Custom (Rp)</Label>
+                      <div className="relative">
+                        <Tag className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-sky-500" />
+                        <Input
+                          id="custom_service_price"
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          step="500"
+                          value={customPrice}
+                          onChange={(e) => setCustomPrice(e.target.value)}
+                          placeholder="15000"
+                          className="pl-10 font-semibold tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Berat/Jumlah dengan Tombol + dan - Ramah Sentuhan */}
@@ -227,9 +336,9 @@ export function NewOrderPage() {
       {/* Live Struk Real-time */}
       <ReceiptSummary
         customerName={customerName}
-        serviceType={selectedService?.name}
+        serviceType={activeServiceName}
         weight={numericWeight}
-        pricePerKg={harga}
+        pricePerKg={activePrice}
         pickupDate={pickupDate}
         totalPrice={totalPrice}
       />

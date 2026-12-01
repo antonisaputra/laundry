@@ -7,7 +7,9 @@ import { BottomNav } from './components/BottomNav';
 import { DashboardPage } from './pages/DashboardPage';
 import { NewOrderPage } from './pages/NewOrderPage';
 import { HistoryPage } from './pages/HistoryPage';
+import { ServicesSettingsPage } from './pages/ServicesSettingsPage';
 import { useLaundryStore } from './store/useLaundryStore';
+import { useServiceStore } from './store/useServiceStore';
 import { useThemeStore } from './store/useThemeStore';
 
 const pageVariants = {
@@ -27,14 +29,19 @@ const pageVariants = {
 
 export default function App() {
   const initOrders = useLaundryStore((s) => s.initOrders);
+  const initServices = useServiceStore((s) => s.initServices);
   const activeTab = useLaundryStore((s) => s.activeTab);
   const tabDirection = useLaundryStore((s) => s.tabDirection);
-  const error = useLaundryStore((s) => s.error);
+  const orderError = useLaundryStore((s) => s.error);
+  const serviceError = useServiceStore((s) => s.error);
   const theme = useThemeStore((s) => s.theme);
+
+  const error = orderError || serviceError;
 
   useEffect(() => {
     initOrders();
-  }, [initOrders]);
+    initServices();
+  }, [initOrders, initServices]);
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24 text-slate-900 dark:bg-[#09090b] dark:text-zinc-50">
@@ -61,6 +68,7 @@ export default function App() {
             {activeTab === 'dashboard' && <DashboardPage />}
             {activeTab === 'new' && <NewOrderPage />}
             {activeTab === 'history' && <HistoryPage />}
+            {activeTab === 'services' && <ServicesSettingsPage />}
           </motion.div>
         </AnimatePresence>
       </main>

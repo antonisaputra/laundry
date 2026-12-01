@@ -1,12 +1,13 @@
 import { motion } from 'framer-motion';
-import { LayoutDashboard, PlusCircle, History } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, History, SlidersHorizontal } from 'lucide-react';
 import { useLaundryStore } from '../store/useLaundryStore';
 import { ORDER_STATUS } from '../constants/laundry';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'new', label: 'Pesanan Baru', icon: PlusCircle },
+  { id: 'new', label: 'Pesan', icon: PlusCircle },
   { id: 'history', label: 'Riwayat', icon: History },
+  { id: 'services', label: 'Harga', icon: SlidersHorizontal },
 ];
 
 export function BottomNav() {
@@ -21,7 +22,7 @@ export function BottomNav() {
       aria-label="Navigasi Utama"
       className="pb-safe fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/70 bg-white/85 backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-950/95"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-3 gap-1.5 px-3 py-2">
+      <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 px-2.5 py-2">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
