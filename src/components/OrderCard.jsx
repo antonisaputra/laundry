@@ -7,6 +7,7 @@ import {
   Trash2,
   Calendar,
   Scale,
+  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent } from './ui/card';
@@ -96,6 +97,11 @@ export function OrderCard({ order, now }) {
                     }`}
                   />
                   {isCompleted ? 'Selesai' : 'Diproses'}
+                </Badge>
+
+                <Badge variant="info">
+                  <Sparkles className="h-3 w-3" />
+                  {order.service_type || 'Cuci'}
                 </Badge>
 
                 <Badge variant={countdownVariant} className="tabular-nums">

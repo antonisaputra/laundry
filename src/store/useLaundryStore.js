@@ -7,7 +7,7 @@ import {
   deleteOrder,
   getStorageEngine,
 } from '../services/db';
-import { NAV_TABS, ORDER_STATUS } from '../constants/laundry';
+import { NAV_TABS, ORDER_STATUS, DEFAULT_SERVICE_PACKAGE } from '../constants/laundry';
 
 const TAB_INDEX = NAV_TABS.reduce((acc, tab, idx) => {
   acc[tab.id] = idx;
@@ -21,6 +21,15 @@ export const useLaundryStore = create((set, get) => ({
   storageEngine: getStorageEngine(),
   activeTab: 'dashboard',
   tabDirection: 1,
+  selectedService: DEFAULT_SERVICE_PACKAGE,
+
+  setSelectedService: (servicePackage) => {
+    set({ selectedService: servicePackage });
+  },
+
+  resetSelectedService: () => {
+    set({ selectedService: DEFAULT_SERVICE_PACKAGE });
+  },
 
   setActiveTab: (nextTab) => {
     const currentTab = get().activeTab;

@@ -29,6 +29,7 @@ export function HistoryPage() {
     return completedOrders.filter(
       (o) =>
         o.customer_name.toLowerCase().includes(q) ||
+        (o.service_type || '').toLowerCase().includes(q) ||
         String(o.id).includes(q)
     );
   }, [completedOrders, search]);

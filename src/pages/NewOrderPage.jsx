@@ -1,13 +1,14 @@
 import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Minus, Plus, Save, User, Tag, CalendarClock } from 'lucide-react';
+import { Minus, Plus, Save, User, CalendarClock } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Button } from '../components/ui/button';
+import { ServicePackageSelector } from '../components/ServicePackageSelector';
 import { ReceiptSummary } from '../components/ReceiptSummary';
-import { DEFAULT_PRICE_PER_KG, PRICE_PRESETS, ORDER_STATUS } from '../constants/laundry';
+import { ORDER_STATUS } from '../constants/laundry';
 import { getDefaultPickupInputValue } from '../utils/formatters';
 import { useLaundryStore } from '../store/useLaundryStore';
 
@@ -16,33 +17,33 @@ const QUICK_WEIGHTS = [1, 2, 3, 5];
 export function NewOrderPage() {
   const addOrder = useLaundryStore((s) => s.addOrder);
   const setActiveTab = useLaundryStore((s) => s.setActiveTab);
+  const selectedService = useLaundryStore((s) => s.selectedService);
+  const setSelectedService = useLaundryStore((s) => s.setSelectedService);
+  const resetSelectedService = useLaundryStore((s) => s.resetSelectedService);
 
   const [customerName, setCustomerName] = useState('');
   const [weight, setWeight] = useState(2);
-  const [pricePerKg, setPricePerKg] = useState(String(DEFAULT_PRICE_PER_KG));
   const [pickupDate, setPickupDate] = useState(() => getDefaultPickupInputValue(24));
   const [submitting, setSubmitting] = useState(false);
+
+  // Harga otomatis mengikuti paket layanan yang dipilih
+  const harga = selectedService?.price ?? 0;
 
   const numericWeight = useMemo(() => {
     const parsed = parseFloat(weight);
     return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
   }, [weight]);
 
-  const numericPrice = useMemo(() => {
-    const parsed = parseFloat(pricePerKg);
-    return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
-  }, [pricePerKg]);
-
+  // Kalkulasi real-time: Total = Berat/Jumlah * Harga Paket Terpilih
   const totalPrice = useMemo(
-    () => Math.round(numericWeight * numericPrice),
-    [numericWeight, numericPrice]
+    () => Math.round(numericWeight * harga),
+    [numericWeight, harga]
   );
 
   const adjustWeight = (delta) => {
     setWeight((prev) => {
       const current = parseFloat(prev) || 0;
-      const next = Math.max(0.5, Math.round((current + delta) * 10) / 10);
-      return next;
+      return Math.max(0.5, Math.round((current + delta) * 10) / 10);
     });
   };
 
@@ -53,8 +54,12 @@ export function NewOrderPage() {
       toast.error('Nama pelanggan wajib diisi');
       return;
     }
+    if (!selectedService) {
+      toast.error('Pilih paket layanan terlebih dahulu');
+      return;
+    }
     if (numericWeight <= 0) {
-      toast.error('Berat cucian harus lebih dari 0 kg');
+      toast.error('Berat/jumlah cucian harus lebih dari 0');
       return;
     }
     if (!pickupDate) {
@@ -66,17 +71,20 @@ export function NewOrderPage() {
     try {
       await addOrder({
         customer_name: customerName.trim(),
+        service_type: selectedService.name,
         weight: numericWeight,
-        price_per_kg: numericPrice,
+        price_per_kg: harga,
         total_price: totalPrice,
         pickup_date: new Date(pickupDate).toISOString(),
         status: ORDER_STATUS.PENDING,
       });
 
-      toast.success(`Pesanan ${customerName.trim()} berhasil disimpan`);
+      toast.success(
+        `Pesanan ${customerName.trim()} (${selectedService.name}) berhasil disimpan`
+      );
       setCustomerName('');
       setWeight(2);
-      setPricePerKg(String(DEFAULT_PRICE_PER_KG));
+      resetSelectedService();
       setPickupDate(getDefaultPickupInputValue(24));
       setActiveTab('dashboard');
     } catch (err) {
@@ -93,7 +101,7 @@ export function NewOrderPage() {
         <CardHeader>
           <CardTitle>Input Pesanan Baru</CardTitle>
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Lengkapi data cucian untuk menghitung struk otomatis.
+            Pilih paket layanan dan berat cucian untuk kalkulasi otomatis.
           </p>
         </CardHeader>
 
@@ -114,9 +122,18 @@ export function NewOrderPage() {
             </div>
           </div>
 
-          {/* Berat Cucian dengan Tombol + dan - Ramah Sentuhan */}
+          {/* Paket Layanan (Card Radio Button) */}
+          <div className="space-y-2.5">
+            <Label>Paket Layanan</Label>
+            <ServicePackageSelector
+              selectedPackage={selectedService}
+              onSelect={setSelectedService}
+            />
+          </div>
+
+          {/* Berat/Jumlah dengan Tombol + dan - Ramah Sentuhan */}
           <div className="space-y-2">
-            <Label htmlFor="weight_input">Berat Cucian (kg)</Label>
+            <Label htmlFor="weight_input">Berat / Jumlah Cucian (kg)</Label>
             <div className="flex items-center gap-2.5">
               <motion.button
                 type="button"
@@ -173,44 +190,6 @@ export function NewOrderPage() {
             </div>
           </div>
 
-          {/* Harga per Kg */}
-          <div className="space-y-2">
-            <Label htmlFor="price_per_kg">Harga per Kg (Rp)</Label>
-            <div className="relative">
-              <Tag className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-              <Input
-                id="price_per_kg"
-                type="number"
-                inputMode="numeric"
-                step="500"
-                min="0"
-                value={pricePerKg}
-                onChange={(e) => setPricePerKg(e.target.value)}
-                className="pl-10 font-semibold tabular-nums"
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              {PRICE_PRESETS.map((preset) => {
-                const isSelected = numericPrice === preset.price;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => setPricePerKg(String(preset.price))}
-                    className={`rounded-xl px-3 py-1.5 text-[11px] font-medium transition ${
-                      isSelected
-                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-zinc-950'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-300'
-                    }`}
-                  >
-                    {preset.label} · {preset.price / 1000}rb
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Mobile-Friendly Pickup Date Picker */}
           <div className="space-y-2">
             <Label htmlFor="pickup_date">Jadwal Pengambilan</Label>
@@ -245,11 +224,12 @@ export function NewOrderPage() {
         </CardContent>
       </Card>
 
-      {/* Struk Ringkasan Real-time */}
+      {/* Live Struk Real-time */}
       <ReceiptSummary
         customerName={customerName}
+        serviceType={selectedService?.name}
         weight={numericWeight}
-        pricePerKg={numericPrice}
+        pricePerKg={harga}
         pickupDate={pickupDate}
         totalPrice={totalPrice}
       />

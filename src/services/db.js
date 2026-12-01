@@ -9,6 +9,7 @@ const CREATE_ORDERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     customer_name TEXT NOT NULL,
+    service_type TEXT NOT NULL DEFAULT 'Cuci',
     weight REAL NOT NULL,
     price_per_kg REAL NOT NULL,
     total_price REAL NOT NULL,
@@ -31,8 +32,33 @@ function getDexieDb() {
     dexieDb.version(1).stores({
       orders: '++id, customer_name, pickup_date, status',
     });
+    dexieDb
+      .version(2)
+      .stores({
+        orders: '++id, customer_name, service_type, pickup_date, status',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('orders')
+          .toCollection()
+          .modify((order) => {
+            if (!order.service_type) {
+              order.service_type = 'Cuci';
+            }
+          })
+      );
   }
   return dexieDb;
+}
+
+async function ensureSQLiteServiceTypeColumn(db) {
+  const tableInfo = await db.query('PRAGMA table_info(orders);');
+  const columns = (tableInfo.values || []).map((col) => col.name);
+  if (!columns.includes('service_type')) {
+    await db.execute(
+      "ALTER TABLE orders ADD COLUMN service_type TEXT NOT NULL DEFAULT 'Cuci';"
+    );
+  }
 }
 
 /**
@@ -64,6 +90,7 @@ export async function initDatabase() {
 
         await sqliteDb.open();
         await sqliteDb.execute(CREATE_ORDERS_TABLE_SQL);
+        await ensureSQLiteServiceTypeColumn(sqliteDb);
         activeEngine = 'sqlite';
         return activeEngine;
       } catch (err) {
@@ -108,6 +135,7 @@ export async function getOrders() {
 
 export async function createOrder({
   customer_name,
+  service_type = 'Cuci',
   weight,
   price_per_kg,
   total_price,
@@ -117,6 +145,7 @@ export async function createOrder({
   const engine = await initDatabase();
   const normalized = {
     customer_name: String(customer_name).trim(),
+    service_type: String(service_type || 'Cuci').trim(),
     weight: Number(weight),
     price_per_kg: Number(price_per_kg),
     total_price: Number(total_price),
@@ -126,11 +155,12 @@ export async function createOrder({
 
   if (engine === 'sqlite') {
     const query = `
-      INSERT INTO orders (customer_name, weight, price_per_kg, total_price, pickup_date, status)
-      VALUES (?, ?, ?, ?, ?, ?);
+      INSERT INTO orders (customer_name, service_type, weight, price_per_kg, total_price, pickup_date, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?);
     `;
     const params = [
       normalized.customer_name,
+      normalized.service_type,
       normalized.weight,
       normalized.price_per_kg,
       normalized.total_price,
